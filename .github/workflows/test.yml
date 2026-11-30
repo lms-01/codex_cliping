@@ -1,0 +1,21 @@
+name: Clip Studio tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Clip Studio
+        run: .\setup.ps1
+      - name: Test Clip Studio
+        run: .\.venv\Scripts\python.exe -m unittest -v test_studio

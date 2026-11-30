@@ -1,0 +1,15 @@
+/.venv/
+/.tools/
+/.media/
+/toolkit/
+__pycache__/
+.env
+.env.*
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.m4v
+*.flv
+*.srt

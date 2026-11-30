@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100e19">
+  <title>Clip Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Clip Studio home"><span class="brand-mark" aria-hidden="true">◩</span> CLIP<span>STUDIO</span></a>
+    <label class="project-picker"><span>Project</span><select id="projects" aria-label="Open a recording"><option value="">Untitled project</option></select></label>
+    <div class="top-actions"><span class="local"><i></i> Local workspace</span><button type="button" class="primary" data-upload><b aria-hidden="true">+</b> Import footage</button></div>
+  </header>
+  <main>
+    <section class="masthead" aria-label="Project status">
+      <div><h1>Clipping workspace</h1><p>Import a video or stream recording.</p></div>
+      <div class="work-status" role="status"><span id="status">Ready to import</span><progress id="progress" hidden max="100"></progress></div>
+    </section>
+    <div class="desk">
+      <section class="panel source" aria-labelledby="source-heading">
+        <header class="panel-head"><h2 id="source-heading"><span class="panel-icon" aria-hidden="true">▣</span> Source monitor</h2><span id="source-name" class="tag">No source</span></header>
+        <div class="monitor" id="drop-target">
+          <div class="stage" id="stage">
+            <div class="poster" id="poster" aria-hidden="true"><div class="poster-frame"></div></div>
+            <video id="video" playsinline preload="metadata" hidden></video>
+            <div id="crop-frame" class="crop-frame" hidden aria-hidden="true"><span>9:16</span></div>
+            <div class="monitor-empty" id="empty-monitor"><span class="upload-icon" aria-hidden="true">↑</span><strong>Drop a recording here</strong><button type="button" class="light" data-upload>Browse files</button></div>
+          </div>
+        </div>
+        <div class="transport">
+          <button type="button" id="play" aria-label="Play source" disabled>▶</button>
+          <output id="clock">00:00.0</output><span class="transport-divider"></span>
+          <input id="scrub" type="range" min="0" max="1" value="0" step="0.01" disabled aria-label="Source playback position">
+          <output id="duration">00:00.0</output>
+        </div>
+      </section>
+      <section class="panel moments" aria-labelledby="moment-heading">
+        <header class="panel-head"><h2 id="moment-heading"><span class="panel-icon pink" aria-hidden="true">▦</span> Key moments</h2><span id="clip-count" class="tag">0 clips</span></header>
+        <p class="empty-bin" id="empty-bin">Suggested clips appear here after analysis.</p>
+        <div id="clip-list" class="clip-list"></div>
+      </section>
+      <section class="panel output" aria-labelledby="output-heading">
+        <header class="panel-head"><h2 id="output-heading"><span class="panel-icon violet" aria-hidden="true">▯</span> Vertical preview</h2><span class="tag">9∶16</span></header>
+        <div class="output-body">
+          <div class="portrait" id="portrait"><video id="vertical" muted playsinline hidden></video><div class="portrait-empty" id="empty-vertical"></div><div id="caption-preview" class="caption-preview"></div></div>
+          <div class="output-info"><strong id="output-title">No clip selected</strong><span>1080 × 1920 · MP4</span><button class="primary" id="export" type="button" disabled>Export MP4</button><a id="download" class="light" hidden download>Download MP4</a></div>
+        </div>
+      </section>
+      <section class="panel timeline" aria-labelledby="timeline-heading">
+        <header class="panel-head"><h2 id="timeline-heading"><span class="panel-icon" aria-hidden="true">≋</span> Sequence</h2><span class="tag" id="selection">No clip selected</span></header>
+        <div class="tracks">
+          <div></div><div class="ruler" id="ruler"></div>
+          <span>Video</span><div class="track source-track" id="timeline-source" aria-hidden="true"></div>
+          <span>Captions</span><div class="track caption-track" id="caption-track"></div>
+          <span>Audio</span><div class="track wave" id="wave" aria-hidden="true"></div>
+          <div class="track-overlay" aria-hidden="true"><i id="playhead" hidden></i></div>
+        </div>
+        <div class="trim">
+          <label>Clip in <input type="number" id="clip-in" min="0" step="0.001" disabled><span>s</span></label>
+          <label>Clip out <input type="number" id="clip-out" min="0" step="0.001" disabled><span>s</span></label>
+          <label class="crop-control">Frame <input type="range" id="crop" min="0" max="100" value="50" disabled aria-label="Horizontal framing"><output id="crop-value">50%</output></label>
+        </div>
+      </section>
+      <section class="panel captions" aria-labelledby="caption-heading">
+        <header class="panel-head"><h2 id="caption-heading"><span class="panel-icon pink cc" aria-hidden="true">CC</span> Captions</h2><button id="add-cue" type="button" disabled>+ Add</button><button id="import-srt" type="button" disabled>Import SRT</button></header>
+        <div class="caption-tools">
+          <div id="cue-list" class="cue-list"><p>Select a clip to edit captions.</p></div>
+          <details class="style-settings" open>
+            <summary>Caption style</summary>
+            <div class="style-grid">
+              <label>Font<select id="font"><option>Arial Black</option><option>Arial</option><option>Impact</option><option>Verdana</option><option>Georgia</option></select></label>
+              <label>Size<input id="size" type="number" min="32" max="110" value="56"></label>
+              <label>Color<input id="color" type="color" value="#ffffff"></label>
+              <label>Outline<input id="outline" type="number" min="0" max="12" value="4"></label>
+              <label>Position<select id="position"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+            </div>
+          </details>
+        </div>
+      </section>
+    </div>
+    <footer><span id="help">Your recordings and exports stay on this computer.</span><span>Clip Studio</span></footer>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <input id="upload" type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.ts,.flv,video/*" hidden>
+    <input id="subtitle-file" type="file" accept=".srt,application/x-subrip" hidden>
+  </main>
+</body>
+</html>

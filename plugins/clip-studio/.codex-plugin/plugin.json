@@ -1,0 +1,9 @@
+{
+  "name": "clip-studio",
+  "version": "0.1.0",
+  "description": "Find, review, and export highlights from local recordings with Clip Studio.",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Clip Studio"
+  }
+}
