@@ -4,6 +4,12 @@ const byId = id => document.getElementById(id);
 const video = byId("video");
 const vertical = byId("vertical");
 const portrait = byId("portrait");
+const previewParent = portrait.parentElement;
+const expandPreview = byId("expand-preview");
+const previewDialog = byId("preview-dialog");
+const previewPlay = byId("preview-play");
+const previewScrub = byId("preview-scrub");
+const previewSize = byId("preview-size");
 const captionPreview = byId("caption-preview");
 const captionAnchor = byId("caption-anchor");
 const captionGenerator = byId("caption-generator");
@@ -303,6 +309,7 @@ function selectClip(item) {
     }
   }
   for (const input of clipControls) input.disabled = !clip;
+  expandPreview.disabled = !clip;
   form.start.value = clip?.start ?? "";
   form.end.value = clip?.end ?? "";
   form.start.max = form.end.max = project?.duration || 0;
@@ -352,6 +359,13 @@ function updateFrame() {
   byId("clock").textContent = time(position);
   byId("scrub").value = position;
   if (project?.duration) byId("playhead").style.left = 100 * position / project.duration + "%";
+  if (previewDialog.open && clip) {
+    const duration = clip.end - clip.start;
+    const elapsed = Math.min(duration, Math.max(0, position - clip.start));
+    previewScrub.max = duration;
+    previewScrub.value = elapsed;
+    byId("preview-clock").textContent = time(elapsed) + " / " + time(duration);
+  }
   const active = visibleCues().filter(cue => cue.start <= position && cue.end > position && cue.text);
   captionPreview.replaceChildren();
   for (const [index, cue] of active.entries()) {
@@ -560,29 +574,71 @@ function readSrt(text, target) {
   return inside;
 }
 
-byId("play").addEventListener("click", async () => {
+async function togglePlayback() {
   if (!video.paused) {
     video.pause();
     return;
   }
   try {
+    if (previewDialog.open && clip && (video.currentTime < clip.start || video.currentTime >= clip.end)) seek(clip.start);
     stopAt = clip && video.currentTime >= clip.start && video.currentTime < clip.end ? clip.end : null;
     await video.play();
   } catch { showNotice("The source could not be played in this browser."); }
+}
+
+function playbackButtons(playing) {
+  for (const [button, label] of [[byId("play"), "source"], [previewPlay, "clip"]]) {
+    button.textContent = playing ? "❚❚" : "▶";
+    button.setAttribute("aria-label", (playing ? "Pause " : "Play ") + label);
+  }
+}
+
+function syncVertical() {
+  if (vertical.readyState >= 1) vertical.currentTime = video.currentTime;
+  if (!video.paused) vertical.play().catch(() => {});
+}
+
+byId("play").addEventListener("click", togglePlayback);
+previewPlay.addEventListener("click", togglePlayback);
+previewScrub.addEventListener("input", () => {
+  const elapsed = previewScrub.valueAsNumber;
+  if (elapsed >= clip.end - clip.start) video.pause();
+  seek(clip.start + elapsed);
+});
+function resizePreview() {
+  previewDialog.style.setProperty("--preview-scale", previewSize.valueAsNumber / 100);
+  byId("preview-percent").textContent = previewSize.value + "%";
+}
+
+previewSize.value = saved("clip-studio-preview-size", 100);
+resizePreview();
+previewSize.addEventListener("input", resizePreview);
+previewSize.addEventListener("change", () => store("clip-studio-preview-size", previewSize.valueAsNumber));
+expandPreview.addEventListener("click", () => {
+  byId("expanded-portrait").append(portrait);
+  previewDialog.showModal();
+  if (video.currentTime < clip.start || video.currentTime >= clip.end) seek(clip.start);
+  if (!video.paused) stopAt = clip.end;
+  syncVertical();
+  updateFrame();
+});
+byId("close-preview").addEventListener("click", () => previewDialog.close());
+previewDialog.addEventListener("close", () => {
+  previewParent.prepend(portrait);
+  syncVertical();
+  expandPreview.focus();
 });
 video.addEventListener("loadedmetadata", () => {
   drawCrop();
   if (clip) seek(clip.start);
 });
-vertical.addEventListener("loadedmetadata", () => { vertical.currentTime = video.currentTime; });
+vertical.addEventListener("loadedmetadata", syncVertical);
 video.addEventListener("play", () => {
-  byId("play").textContent = "❚❚";
-  byId("play").setAttribute("aria-label", "Pause source");
+  playbackButtons(true);
   vertical.play().catch(() => {});
 });
 video.addEventListener("pause", () => {
-  byId("play").textContent = "▶";
-  byId("play").setAttribute("aria-label", "Play source");
+  playbackButtons(false);
   vertical.pause();
 });
 video.addEventListener("seeked", () => {
@@ -592,6 +648,7 @@ video.addEventListener("seeked", () => {
 video.addEventListener("timeupdate", () => {
   if (stopAt !== null && video.currentTime >= stopAt) {
     video.pause();
+    if (previewDialog.open) seek(stopAt);
     stopAt = null;
   }
   if (vertical.readyState >= 1 && Math.abs(vertical.currentTime - video.currentTime) > .28) {

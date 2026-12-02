@@ -25,6 +25,8 @@ You can also start the studio directly and open http://127.0.0.1:8765.
 5. Edit captions, add a cue, or import an SRT. Select a word in a cue, choose a highlight color, and click **Color selection**. Drag the caption in **Vertical preview** or choose **Custom (drag)** to set the horizontal and vertical position. Caption style controls include font, size, text color, border width, and border color.
 6. Select **Export MP4** and then **Download MP4**. The exported 1080 × 1920 video has the chosen crop and caption style burned in. Each render can be up to ten minutes.
 
+Open **Expand** in **Vertical preview** for a larger 9:16 player. Adjust **Preview size**, play or scrub the selected clip, or drag its captions in the larger view. Select **Back to editor** or press Esc to close it.
+
 SRT timestamps are relative to the selected clip's start. The caption editor displays source-recording seconds. The browser saves caption edits, placements, and style locally.
 
 **Pricedown Black** uses the Windows-installed desktop font. Obtain it through Typodermic’s [desktop font download](https://typodermicfonts.com/desktop/) and follow its installation instructions.

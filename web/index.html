@@ -43,7 +43,7 @@
         <div id="clip-list" class="clip-list"></div>
       </section>
       <section class="panel output" aria-labelledby="output-heading">
-        <header class="panel-head"><h2 id="output-heading"><span class="panel-icon violet" aria-hidden="true">▯</span> Vertical preview</h2><span class="tag">9∶16</span></header>
+        <header class="panel-head"><h2 id="output-heading"><span class="panel-icon violet" aria-hidden="true">▯</span> Vertical preview</h2><button type="button" id="expand-preview" aria-haspopup="dialog" disabled>Expand</button></header>
         <div class="output-body">
           <div class="portrait" id="portrait"><video id="vertical" muted playsinline hidden></video><div class="portrait-empty" id="empty-vertical"></div><div id="caption-preview" class="caption-preview"></div><button id="caption-anchor" type="button" aria-label="Move caption with arrow keys or drag" title="Drag caption position" hidden>✥</button></div>
           <div class="output-info"><strong id="output-title">No clip selected</strong><span>1080 × 1920 · MP4</span><button class="primary" id="export" type="button" disabled>Export MP4</button><a id="download" class="light" hidden download>Download MP4</a></div>
@@ -90,6 +90,19 @@
     </div>
     <footer><span id="help">Your recordings and exports stay on this computer.</span><span>Clip Studio</span></footer>
     <p id="notice" class="notice" role="status" hidden></p>
+    <dialog id="preview-dialog" aria-labelledby="preview-heading">
+      <header class="preview-bar">
+        <h2 id="preview-heading">Vertical preview</h2>
+        <button type="button" id="close-preview" autofocus>Back to editor</button>
+      </header>
+      <div id="expanded-portrait"></div>
+      <div class="transport preview-transport">
+        <button type="button" id="preview-play" aria-label="Play clip">▶</button>
+        <input id="preview-scrub" type="range" min="0" max="1" value="0" step="0.01" aria-label="Clip playback position">
+        <output id="preview-clock">00:00.0 / 00:00.0</output>
+      </div>
+      <label class="preview-size">Preview size <input id="preview-size" type="range" min="50" max="100" value="100"> <output id="preview-percent">100%</output></label>
+    </dialog>
     <input id="upload" type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.ts,.flv,video/*" hidden>
     <input id="subtitle-file" type="file" accept=".srt,application/x-subrip" hidden>
   </main>
