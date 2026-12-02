@@ -22,6 +22,21 @@ class StudioTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             studio.validate_edit({"start": float("nan"), "style": {}}, 94)
 
+    def test_caption_position_border_and_highlight(self):
+        edit = {
+            "start": 0, "end": 3, "crop": 50,
+            "style": dict(media.STYLE, position="custom", x=30, y=60, outline_color="#224466"),
+            "captions": [{"start": 0, "end": 2, "text": "🎮 timed text",
+                          "highlights": [{"start": 2, "end": 7, "color": "#ff0000"}]}],
+        }
+        clean = studio.validate_edit(edit, 3)
+        self.assertEqual(clean["style"]["outline_color"], "#224466")
+        self.assertEqual(media.ass_caption(clean["captions"][0], clean["style"]),
+                         r"{\an5\pos(324,1152)}🎮 {\1c&H0000ff&}timed{\1c&Hffffff&} text")
+        edit["captions"][0]["highlights"][0]["end"] = 200
+        with self.assertRaisesRegex(ValueError, "highlight range"):
+            studio.validate_edit(edit, 3)
+
     def test_upload_preview_and_custom_export(self):
         with TemporaryDirectory() as temp:
             folder = Path(temp)
@@ -48,14 +63,19 @@ class StudioTest(unittest.TestCase):
                             sleep(.25)
                         self.fail("The studio job did not finish.")
 
-                    with request("/api/projects?name=sample.mkv", (folder / "sample.mkv").read_bytes()) as result:
+                    with request("/api/projects?name=sample.mkv&captions=off",
+                                 (folder / "sample.mkv").read_bytes()) as result:
                         project = json.load(result)
                         self.assertEqual(result.status, 202)
                     route = "/api/projects/" + project["id"]
                     ready = poll(route)
                     self.assertEqual(ready["status"], "ready", ready["message"])
                     self.assertEqual(ready["preview"], "preview.mp4")
+                    self.assertFalse(ready["auto_captions"])
                     self.assertEqual(ready["clips"][0]["captions"], [])
+                    with request(route + "/captions", b'{"start":0.25,"end":2}') as result:
+                        caption_job = json.load(result)["job"]
+                    self.assertEqual(poll(route + "/" + caption_job), {"status": "ready", "captions": []})
                     with request(route + "/source", headers={"Range": "bytes=0-31"}) as voice:
                         self.assertEqual(voice.status, 206)
                         self.assertEqual(len(voice.read()), 32)
@@ -65,8 +85,10 @@ class StudioTest(unittest.TestCase):
                     bad.exception.close()
 
                     edit = dict(ready["clips"][0], start=.25, end=2, crop=75,
-                                style=dict(media.STYLE, color="#ffff00", size=84),
-                                captions=[{"start": .25, "end": 1.5, "text": "CUSTOM CAPTION"}])
+                                style=dict(media.STYLE, size=84, outline=8, outline_color="#ff0000",
+                                           position="custom", x=50, y=25),
+                                captions=[{"start": .25, "end": 1.5, "text": "CUSTOM CAPTION",
+                                           "highlights": [{"start": 0, "end": 6, "color": "#ffff00"}]}])
                     with request(route + "/export", json.dumps(edit).encode()) as result:
                         job = json.load(result)["job"]
                     export = poll(route + "/" + job)
@@ -79,9 +101,13 @@ class StudioTest(unittest.TestCase):
                     self.assertAlmostEqual(output["duration"], 1.75, delta=.15)
                     frame = media.ffmpeg(folder, "-ss", "0.4", "-i", "export.mp4", "-frames:v", "1",
                                          "-vf", "scale=270:480", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
-                    yellow = sum(r > 180 and g > 180 and b < 100
-                                 for r, g, b in zip(frame[::3], frame[1::3], frame[2::3]))
-                    self.assertGreater(yellow, 20, "The chosen caption color should be burned into the video.")
+                    pixels = list(zip(frame[::3], frame[1::3], frame[2::3]))
+                    yellow = [index // 270 for index, (r, g, b) in enumerate(pixels)
+                              if r > 180 and g > 180 and b < 100]
+                    self.assertGreater(len(yellow), 20, "The highlighted word should be yellow.")
+                    self.assertTrue(all(95 < row < 145 for row in yellow), "The caption should be near 25% height.")
+                    self.assertGreater(sum(r > 150 and g < 75 and b < 75 for r, g, b in pixels), 20,
+                                       "The custom outline should be red.")
                 finally:
                     server.terminate()
                     server.wait(timeout=10)

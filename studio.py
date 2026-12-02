@@ -73,27 +73,52 @@ def export(folder, project, edit, key):
         save(path, {"status": "error", "message": str(exc) or "Render failed."})
 
 
+def generate_captions(folder, project, start, end, key):
+    path = folder / f"{key}.json"
+    try:
+        cues, warning = media.transcript(folder, project, lambda *_: None, start, end)
+        if warning:
+            raise RuntimeError(warning)
+        save(path, {"status": "ready", "captions": media.captions_in_range(cues, start, end)})
+    except Exception as exc:
+        save(path, {"status": "error", "message": str(exc) or "Caption generation failed."})
+
+
 def number(value, low, high):
     if (type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high):
         raise ValueError("A time or style value is out of range.")
     return value
 
 
-def validate_edit(edit, duration):
-    if not isinstance(edit, dict) or not isinstance(edit.get("style"), dict):
+def clip_times(edit, duration):
+    if not isinstance(edit, dict):
         raise ValueError("The clip settings are missing.")
     start = number(edit.get("start"), 0, duration)
     end = number(edit.get("end"), start, duration)
     if end - start < min(.05, duration) - .0001:
         raise ValueError("Clip out must be after clip in.")
     if end - start > 600:
-        raise ValueError("Export a clip of 10 minutes or less.")
+        raise ValueError("Choose a clip of 10 minutes or less.")
+    return start, end
+
+
+def caption_color(value):
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ValueError("The caption color is invalid.")
+    return value
+
+
+def validate_edit(edit, duration):
+    start, end = clip_times(edit, duration)
+    if not isinstance(edit.get("style"), dict):
+        raise ValueError("The caption style is missing.")
     crop = number(edit.get("crop"), 0, 100)
     style = edit["style"]
-    if (style.get("font") not in media.FONTS or style.get("position") not in ("top", "middle", "bottom")
-            or not re.fullmatch(r"#[0-9a-fA-F]{6}", str(style.get("color")))):
+    if style.get("font") not in media.FONTS or style.get("position") not in ("top", "middle", "bottom", "custom"):
         raise ValueError("The caption style is invalid.")
-    style = {"font": style["font"], "position": style["position"], "color": style["color"],
+    style = {"font": style["font"], "position": style["position"], "color": caption_color(style.get("color")),
+             "outline_color": caption_color(style.get("outline_color", "#000000")),
+             "x": number(style.get("x", 50), 0, 100), "y": number(style.get("y", 50), 0, 100),
              "size": number(style.get("size"), 32, 110), "outline": number(style.get("outline"), 0, 12)}
     captions = edit.get("captions")
     if not isinstance(captions, list) or len(captions) > 500:
@@ -102,15 +127,26 @@ def validate_edit(edit, duration):
     for cue in captions:
         if not isinstance(cue, dict) or not isinstance(cue.get("text"), str):
             raise ValueError("A caption is invalid.")
-        text = cue["text"].strip()
+        text = cue["text"]
         if len(text) > 500 or any(ord(char) < 32 and char not in "\r\n\t" for char in text):
             raise ValueError("Keep each caption under 500 characters and use plain text.")
         left = number(cue.get("start"), 0, duration)
         right = number(cue.get("end"), left, duration)
-        if text and right <= left:
+        if text.strip() and right <= left:
             raise ValueError("Each caption needs an end time after its start time.")
-        if text and left < end and right > start:
-            clean.append({"start": max(left, start), "end": min(right, end), "text": text})
+        if text.strip() and left < end and right > start:
+            marks = cue.get("highlights", [])
+            if not isinstance(marks, list) or len(marks) > 50:
+                raise ValueError("Each caption can contain up to 50 word highlights.")
+            highlights = []
+            cursor = 0
+            for mark in marks:
+                if (not isinstance(mark, dict) or type(mark.get("start")) is not int
+                        or type(mark.get("end")) is not int or not cursor <= mark["start"] < mark["end"] <= len(text)):
+                    raise ValueError("The caption highlight range is invalid.")
+                highlights.append({"start": mark["start"], "end": mark["end"], "color": caption_color(mark.get("color"))})
+                cursor = mark["end"]
+            clean.append({"start": max(left, start), "end": min(right, end), "text": text, "highlights": highlights})
     return {"start": start, "end": end, "crop": crop, "style": style, "captions": clean}
 
 
@@ -210,7 +246,7 @@ class Studio(BaseHTTPRequestHandler):
                     return self.file(folder / item)
                 if re.fullmatch(r"render-[a-f0-9]{32}\.mp4", item):
                     return self.file(folder / item, download=True)
-                if re.fullmatch(r"render-[a-f0-9]{32}\.json", item) and (folder / item).is_file():
+                if re.fullmatch(r"(?:render|captions)-[a-f0-9]{32}\.json", item) and (folder / item).is_file():
                     return self.reply(read(folder / item))
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -226,8 +262,12 @@ class Studio(BaseHTTPRequestHandler):
             request = urlsplit(self.path)
             size = int(self.headers.get("Content-Length", "0"))
             if request.path == "/api/projects":
-                return self.upload(size, parse_qs(request.query).get("name", [""])[0])
-            match = re.fullmatch(r"/api/projects/([a-f0-9]{32})/export", request.path)
+                options = parse_qs(request.query)
+                auto_captions = options.get("captions", ["on"])[0]
+                if auto_captions not in {"on", "off"}:
+                    raise ValueError("Caption generator must be on or off.")
+                return self.upload(size, options.get("name", [""])[0], auto_captions == "on")
+            match = re.fullmatch(r"/api/projects/([a-f0-9]{32})/(export|captions)", request.path)
             if not match or not (LIBRARY / match[1] / "project.json").is_file():
                 return self.reply({"error": "Project not found."}, HTTPStatus.NOT_FOUND)
             if not 0 < size <= 2_000_000:
@@ -236,10 +276,17 @@ class Studio(BaseHTTPRequestHandler):
             project = read(folder / "project.json")
             if project["status"] != "ready":
                 raise ValueError("The recording is still being processed.")
-            edit = validate_edit(json.loads(self.rfile.read(size)), project["duration"])
-            key = f"render-{uuid4().hex}"
+            payload = json.loads(self.rfile.read(size))
+            if match[2] == "captions":
+                start, end = clip_times(payload, project["duration"])
+                key = f"captions-{uuid4().hex}"
+                work = (generate_captions, folder, project, start, end, key)
+            else:
+                edit = validate_edit(payload, project["duration"])
+                key = f"render-{uuid4().hex}"
+                work = (export, folder, project, edit, key)
             save(folder / f"{key}.json", {"status": "processing"})
-            WORK.submit(export, folder, project, edit, key)
+            WORK.submit(*work)
             return self.reply({"job": f"{key}.json"}, HTTPStatus.ACCEPTED)
         except (ValueError, OverflowError) as exc:
             self.reply({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
@@ -248,7 +295,7 @@ class Studio(BaseHTTPRequestHandler):
         except OSError as exc:
             self.reply({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
-    def upload(self, size, name):
+    def upload(self, size, name, auto_captions):
         filename = name.replace("\\", "/").rsplit("/", 1)[-1]
         if not filename or len(filename) > 240 or Path(filename).suffix.lower() not in FORMATS:
             raise ValueError("Choose an MP4, MOV, MKV, WebM, AVI, M4V, TS, or FLV recording.")
@@ -269,7 +316,7 @@ class Studio(BaseHTTPRequestHandler):
                         raise ValueError("The upload ended before the file was received.")
                     target.write(data)
                     remaining -= len(data)
-            project = {"id": key, "name": filename, "created": time(),
+            project = {"id": key, "name": filename, "created": time(), "auto_captions": auto_captions,
                        "status": "queued", "progress": 0, "message": "Waiting to analyze"}
             save(folder / "project.json", project)
         except Exception:
@@ -291,9 +338,9 @@ def main():
         for path in LIBRARY.glob("*/project.json"):
             if read(path)["status"] in {"queued", "processing"}:
                 WORK.submit(analyze, path.parent)
-            for job in path.parent.glob("render-*.json"):
+            for job in [*path.parent.glob("render-*.json"), *path.parent.glob("captions-*.json")]:
                 if read(job)["status"] == "processing":
-                    save(job, {"status": "error", "message": "The studio restarted. Export the clip again."})
+                    save(job, {"status": "error", "message": "The studio restarted. Start the job again."})
         url = f"http://127.0.0.1:{server.server_port}"
         print(f"Clip Studio is ready at {url}", flush=True)
         if args.open:
