@@ -45,7 +45,7 @@
       <section class="panel output" aria-labelledby="output-heading">
         <header class="panel-head"><h2 id="output-heading"><span class="panel-icon violet" aria-hidden="true">▯</span> Vertical preview</h2><span class="tag">9∶16</span></header>
         <div class="output-body">
-          <div class="portrait" id="portrait"><video id="vertical" muted playsinline hidden></video><div class="portrait-empty" id="empty-vertical"></div><div id="caption-preview" class="caption-preview"></div></div>
+          <div class="portrait" id="portrait"><video id="vertical" muted playsinline hidden></video><div class="portrait-empty" id="empty-vertical"></div><div id="caption-preview" class="caption-preview"></div><button id="caption-anchor" type="button" aria-label="Move caption with arrow keys or drag" title="Drag caption position" hidden>✥</button></div>
           <div class="output-info"><strong id="output-title">No clip selected</strong><span>1080 × 1920 · MP4</span><button class="primary" id="export" type="button" disabled>Export MP4</button><a id="download" class="light" hidden download>Download MP4</a></div>
         </div>
       </section>
@@ -67,15 +67,22 @@
       <section class="panel captions" aria-labelledby="caption-heading">
         <header class="panel-head"><h2 id="caption-heading"><span class="panel-icon pink cc" aria-hidden="true">CC</span> Captions</h2><button id="add-cue" type="button" disabled>+ Add</button><button id="import-srt" type="button" disabled>Import SRT</button></header>
         <div class="caption-tools">
+          <div class="caption-controls">
+            <label><input id="caption-generator" type="checkbox" role="switch" checked> Caption generator</label>
+            <label>Highlight <input id="highlight-color" type="color" value="#ffe04a" aria-label="Word highlight color"></label>
+          </div>
           <div id="cue-list" class="cue-list"><p>Select a clip to edit captions.</p></div>
           <details class="style-settings" open>
             <summary>Caption style</summary>
             <div class="style-grid">
-              <label>Font<select id="font"><option>Arial Black</option><option>Arial</option><option>Impact</option><option>Verdana</option><option>Georgia</option></select></label>
+              <label>Font<select id="font"><option>Arial Black</option><option>Arial</option><option>Impact</option><option>Verdana</option><option>Georgia</option><option>Pricedown Black</option></select></label>
               <label>Size<input id="size" type="number" min="32" max="110" value="56"></label>
-              <label>Color<input id="color" type="color" value="#ffffff"></label>
-              <label>Outline<input id="outline" type="number" min="0" max="12" value="4"></label>
-              <label>Position<select id="position"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+              <label>Text color<input id="color" type="color" value="#ffffff"></label>
+              <label>Border width<input id="outline" type="number" min="0" max="12" value="4"></label>
+              <label>Border color<input id="outline-color" type="color" value="#000000"></label>
+              <label>Position<select id="position"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option><option value="custom">Custom (drag)</option></select></label>
+              <label id="caption-x-label" hidden>Horizontal %<input id="caption-x" type="number" min="0" max="100" value="50"></label>
+              <label id="caption-y-label" hidden>Vertical %<input id="caption-y" type="number" min="0" max="100" value="84"></label>
             </div>
           </details>
         </div>

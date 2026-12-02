@@ -10,7 +10,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent
 INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,avi,mpegts,flv"]
-FONTS = ["Arial", "Arial Black", "Impact", "Verdana", "Georgia"]
+FONTS = ["Arial", "Arial Black", "Impact", "Verdana", "Georgia", "Pricedown Black"]
 STYLE = {"font": "Arial Black", "size": 56, "color": "#ffffff", "outline": 4, "position": "bottom"}
 
 
@@ -64,7 +64,7 @@ def speech_model():
                         download_root=str(ROOT / ".tools" / "models"), local_files_only=True)
 
 
-def transcript(folder, project, progress):
+def transcript(folder, project, progress, start=0, end=None):
     if project["audio"] is None:
         return [], ""
     try:
@@ -74,10 +74,12 @@ def transcript(folder, project, progress):
         return [], "Automatic captions are unavailable. Run setup.ps1 to install the speech model."
 
     cues = []
-    duration = project["duration"]
-    for start in range(0, math.ceil(duration), 180):
-        progress(24 + round(57 * start / duration), "Transcribing speech")
-        pcm = ffmpeg(folder, "-ss", str(start), *INPUT, "-i", "input.media", "-t", "180",
+    duration = (project["duration"] if end is None else end) - start
+    for offset in range(0, math.ceil(duration), 180):
+        progress(24 + round(57 * offset / duration), "Transcribing speech")
+        timestamp = start + offset
+        pcm = ffmpeg(folder, "-ss", str(timestamp), *INPUT, "-i", "input.media",
+                     "-t", str(min(180, duration - offset)),
                      "-map", f'0:{project["audio"]}', "-af", "aresample=16000:async=1:first_pts=0",
                      "-ac", "1", "-f", "s16le", "-")
         if not pcm:
@@ -90,8 +92,8 @@ def transcript(folder, project, progress):
                 chunk = words[index:index + 7]
                 body = "".join(word.word for word in chunk).strip()
                 if body and chunk[-1].end > chunk[0].start:
-                    cues.append({"start": round(start + chunk[0].start, 3),
-                                 "end": round(start + chunk[-1].end, 3), "text": body})
+                    cues.append({"start": round(timestamp + chunk[0].start, 3),
+                                 "end": round(timestamp + chunk[-1].end, 3), "text": body})
     return cues, ""
 
 
@@ -135,8 +137,7 @@ def suggest(duration, sound, scenes, cues):
         if any(abs(start - clip["start"]) < span * .7 for clip in chosen):
             continue
         end = min(start + span, duration)
-        captions = [dict(cue, start=max(start, cue["start"]), end=min(end, cue["end"]))
-                    for cue in cues if cue["start"] < end and cue["end"] > start]
+        captions = captions_in_range(cues, start, end)
         title = (" ".join(captions[0]["text"].split()[:7]) if captions else
                  "Scene changes" if scene_score else "Audio activity" if audio_score else "Source excerpt")
         chosen.append({"id": len(chosen) + 1, "title": title, "start": round(start, 3),
@@ -144,6 +145,11 @@ def suggest(duration, sound, scenes, cues):
         if len(chosen) == 6:
             break
     return chosen
+
+
+def captions_in_range(cues, start, end):
+    return [dict(cue, start=max(start, cue["start"]), end=min(end, cue["end"]))
+            for cue in cues if cue["start"] < end and cue["end"] > start]
 
 
 def analyze(folder, project, progress):
@@ -161,7 +167,7 @@ def analyze(folder, project, progress):
         project["preview"] = "preview.mp4"
     progress(15, "Finding scene cuts and audio peaks")
     sound, scenes = activity(folder, project)
-    cues, warning = transcript(folder, project, progress)
+    cues, warning = transcript(folder, project, progress) if project.get("auto_captions", True) else ([], "")
     progress(85, "Preparing the clips")
     clips = suggest(project["duration"], sound, scenes, cues)
     for clip in clips:
@@ -181,6 +187,31 @@ def ass_time(value):
     return f"{ticks // 360000}:{ticks // 6000 % 60:02}:{ticks // 100 % 60:02}.{ticks % 100:02}"
 
 
+def ass_color(color):
+    return f"&H{color[5:7]}{color[3:5]}{color[1:3]}"
+
+
+def ass_text(text):
+    return text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝", "\r": None})).replace("\n", r"\N")
+
+
+def ass_caption(cue, style):
+    body = []
+    cursor = 0
+    if style["position"] == "custom":
+        x, y = (round(style["x"] * 10.8), round(style["y"] * 19.2))
+        body.append(rf"{{\an5\pos({x},{y})}}")
+    for mark in cue.get("highlights", []):
+        left, right = mark["start"], mark["end"]
+        body.append(ass_text(cue["text"][cursor:left]))
+        body.append(rf"{{\1c{ass_color(mark['color'])}&}}")
+        body.append(ass_text(cue["text"][left:right]))
+        body.append(rf"{{\1c{ass_color(style['color'])}&}}")
+        cursor = right
+    body.append(ass_text(cue["text"][cursor:]))
+    return "".join(body)
+
+
 def render(folder, project, edit, key):
     style = edit["style"]
     crop = edit["crop"] / 100
@@ -188,24 +219,24 @@ def render(folder, project, edit, key):
                f"x='(iw-ow)*{crop}':y='(ih-oh)/2'", "scale=1080:1920", "setsar=1"]
     subtitle = folder / f"{key}.ass"
     if edit["captions"]:
-        color = style["color"]
-        ass_color = f"&H00{color[5:7]}{color[3:5]}{color[1:3]}"
-        alignment = {"bottom": 2, "middle": 5, "top": 8}[style["position"]]
+        fill = ass_color(style["color"]).replace("&H", "&H00", 1)
+        outline = ass_color(style.get("outline_color", "#000000")).replace("&H", "&H00", 1)
+        alignment = {"bottom": 2, "middle": 5, "top": 8, "custom": 5}[style["position"]]
+        bold = 0 if style["font"] == "Pricedown Black" else -1
         lines = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920",
-                 "WrapStyle: 0", "[V4+ Styles]",
+                 "WrapStyle: 0", "ScaledBorderAndShadow: yes", "[V4+ Styles]",
                  "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,"
                  "Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,"
                  "Alignment,MarginL,MarginR,MarginV,Encoding",
-                 f"Style: Default,{style['font']},{style['size']},{ass_color},&H00000000,&H00000000,"
-                 f"&H00000000,-1,0,0,0,100,100,0,0,1,{style['outline']},0,{alignment},80,80,235,1",
+                 f"Style: Default,{style['font']},{style['size']},{fill},&H00000000,{outline},"
+                 f"&H00000000,{bold},0,0,0,100,100,0,0,1,{style['outline']},0,{alignment},80,80,235,1",
                  "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
         for cue in edit["captions"]:
             start = ass_time(cue["start"] - edit["start"])
             end = ass_time(cue["end"] - edit["start"])
             if start == end:
                 continue
-            body = cue["text"].translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
-            body = body.replace("\r", "").replace("\n", r"\N")
+            body = ass_caption(cue, style)
             lines.append(f"Dialogue: 0,{start},{end},Default,,0,0,0,,{body}")
         subtitle.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
         filters.append(f"ass={subtitle.name}")

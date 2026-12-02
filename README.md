@@ -21,8 +21,13 @@ You can also start the studio directly and open http://127.0.0.1:8765.
 1. Import a video or drag a recording onto the source monitor. Supported extensions are MP4, MOV, MKV, WebM, AVI, M4V, TS, and FLV. The upload limit is 30 GiB and 12 hours. Actual codec support depends on FFmpeg.
 2. Pick a suggested moment. The studio ranks up to six excerpts using speech, audio activity, and scene changes. The suggestions use windows of up to 30 seconds.
 3. Set the clip's in and out points and use **Frame** to move the vertical crop horizontally. Use the source scrubber or Play to check the timing.
-4. Edit the automatically transcribed captions, add a manual cue, or import an SRT. SRT timestamps are relative to the selected clip's start. The caption editor displays source-recording seconds. Your browser saves caption edits and style settings locally.
-5. Select **Export MP4** and then **Download MP4**. The exported 1080 × 1920 video has the chosen crop and caption style burned in. Each render can be up to ten minutes.
+4. Use **Caption generator** to turn automatic transcription on or off. Turning it off hides generated cues and keeps your manual and imported captions. Turn it back on to show generated cues or transcribe a clip imported with the generator off.
+5. Edit captions, add a cue, or import an SRT. Select a word in a cue, choose a highlight color, and click **Color selection**. Drag the caption in **Vertical preview** or choose **Custom (drag)** to set the horizontal and vertical position. Caption style controls include font, size, text color, border width, and border color.
+6. Select **Export MP4** and then **Download MP4**. The exported 1080 × 1920 video has the chosen crop and caption style burned in. Each render can be up to ten minutes.
+
+SRT timestamps are relative to the selected clip's start. The caption editor displays source-recording seconds. The browser saves caption edits, placements, and style locally.
+
+**Pricedown Black** uses the Windows-installed desktop font. Obtain it through Typodermic’s [desktop font download](https://typodermicfonts.com/desktop/) and follow its installation instructions.
 
 Processing uses the CPU and long recordings can take time. The model download occurs during setup. Projects and rendered files are stored in the hidden-by-convention **.media** folder. The project picker reopens saved recordings.
 
