@@ -5,9 +5,10 @@ The studio listens on `http://127.0.0.1:8765` by default. POST requests require 
 | Request | Response |
 | --- | --- |
 | `GET /api/projects` | Saved projects with their IDs, names, and statuses |
-| `POST /api/projects?name=recording.mp4` | HTTP 202 and a queued project with its ID |
+| `POST /api/projects?name=recording.mp4` | HTTP 202 and a queued project with its ID. Use `captions=off` to skip transcription on upload |
 | `GET /api/projects/{id}` | Project status, progress, and message. Ready projects include duration, suggestions in `clips`, and preview information |
 | `GET /api/projects/{id}/source` | Preview video for a ready project, with byte-range support |
+| `POST /api/projects/{id}/captions` | HTTP 202 and a caption job filename in `job`. Supply source-relative `start` and `end`. When ready, the job returns `captions`. |
 | `POST /api/projects/{id}/export` | HTTP 202 and the render status filename in `job` |
 | `GET /api/projects/{id}/{job}` | Render status. A ready render returns its MP4 filename in `file` |
 | `GET /api/projects/{id}/{file}` | The rendered MP4 download |
@@ -31,6 +32,8 @@ An export body contains `start`, `end`, `crop`, `style`, and `captions`. Start, 
   "captions": [{"start": 12.4, "end": 15.2, "text": "Caption text"}]
 }
 ```
+
+Use `position: "custom"` with `x` and `y` from 0 to 100 for a free placement. The coordinates anchor the center of the caption. Set `outline_color` to a hex RGB color. Each cue can include ordered, non-overlapping `highlights` with `start`, `end`, and `color`. Highlight offsets are zero-based Unicode character offsets into `text`, with an exclusive end.
 
 ## PowerShell example
 

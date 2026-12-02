@@ -3,16 +3,30 @@
 const byId = id => document.getElementById(id);
 const video = byId("video");
 const vertical = byId("vertical");
+const portrait = byId("portrait");
+const previewParent = portrait.parentElement;
+const expandPreview = byId("expand-preview");
+const previewDialog = byId("preview-dialog");
+const previewPlay = byId("preview-play");
+const previewScrub = byId("preview-scrub");
+const previewSize = byId("preview-size");
+const captionPreview = byId("caption-preview");
+const captionAnchor = byId("caption-anchor");
+const captionGenerator = byId("caption-generator");
 const form = {
   start: byId("clip-in"), end: byId("clip-out"), crop: byId("crop"),
   font: byId("font"), size: byId("size"), color: byId("color"),
-  outline: byId("outline"), position: byId("position"),
+  outline: byId("outline"), outline_color: byId("outline-color"), position: byId("position"),
+  x: byId("caption-x"), y: byId("caption-y"),
 };
-const styleFields = ["font", "size", "color", "outline", "position"];
+const styleFields = ["font", "size", "color", "outline", "outline_color"];
+const positionFields = ["position", "x", "y"];
+const positions = { top: 16, middle: 50, bottom: 84 };
 const clipControls = [form.start, form.end, form.crop, byId("add-cue"), byId("import-srt")];
 const exportButton = byId("export");
 const downloads = new Map();
 const rendering = new Set();
+const generating = new Set();
 let project;
 let clip;
 let view = 0;
@@ -30,13 +44,14 @@ function store(key, value) {
   catch { showNotice("Your browser could not save these edits locally."); }
 }
 
-for (const key of styleFields) {
-  const preset = saved("clip-studio-style", {});
+const preset = saved("clip-studio-style", {});
+for (const key of [...styleFields, "position"]) {
   if (preset[key] !== undefined) form[key].value = preset[key];
 }
+captionGenerator.checked = saved("clip-studio-auto-captions", true);
 
 function captionStyle() {
-  return Object.fromEntries(styleFields.map(key => [
+  return Object.fromEntries([...styleFields, ...positionFields].map(key => [
     key, form[key].type === "number" ? form[key].valueAsNumber : form[key].value,
   ]));
 }
@@ -76,6 +91,16 @@ async function api(path, options) {
     throw new Error(body.error || "The studio could not complete that request.");
   }
   return response.json();
+}
+
+async function jobResult(endpoint, job) {
+  let result;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    result = await api(endpoint + "/" + job);
+  } while (result.status === "processing");
+  if (result.status !== "ready") throw new Error(result.message);
+  return result;
 }
 
 function path(id = project.id) {
@@ -173,7 +198,8 @@ function upload(file) {
   document.querySelectorAll("[data-upload]").forEach(button => { button.disabled = true; });
   status("Importing recording", 0);
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", "/api/projects?name=" + encodeURIComponent(file.name));
+  xhr.open("POST", "/api/projects?name=" + encodeURIComponent(file.name) +
+    "&captions=" + (captionGenerator.checked ? "on" : "off"));
   xhr.setRequestHeader("X-Clip-Studio", "1");
   xhr.responseType = "json";
   xhr.upload.onprogress = event => {
@@ -197,11 +223,52 @@ function upload(file) {
 
 function editKey(selected = clip) { return project.id + "-" + selected.id; }
 
-function saveEdit() {
-  if (!clip) return;
-  store("clip-studio-edit-" + editKey(), {
-    start: clip.start, end: clip.end, crop: clip.crop, captions: clip.captions,
+function saveEdit(selected = clip, key = selected && editKey(selected)) {
+  if (!selected) return;
+  store("clip-studio-edit-" + key, {
+    start: selected.start, end: selected.end, crop: selected.crop, captions: selected.captions,
+    placement: selected.placement, generated: selected.generated,
   });
+}
+
+function visibleCues() {
+  return clip?.captions.filter(cue => captionGenerator.checked || !cue.automatic) || [];
+}
+
+async function ensureCaptions() {
+  if (!captionGenerator.checked || !clip || clip.generated || (project.auto_captions !== false && !project.warning)) return;
+  const key = editKey();
+  if (generating.has(key)) return;
+  const selected = clip;
+  const endpoint = path();
+  const { start, end } = selected;
+  generating.add(key);
+  drawCues();
+  try {
+    const { job } = await api(endpoint + "/captions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Clip-Studio": "1" },
+      body: JSON.stringify({ start, end }),
+    });
+    const result = await jobResult(endpoint, job);
+    const active = clip && key === editKey();
+    const target = active ? clip : { ...selected, ...saved("clip-studio-edit-" + key, {}) };
+    if (target.start !== start || target.end !== end) return;
+    target.generated = true;
+    target.captions.push(...result.captions.map(cue => ({ ...cue, automatic: true })));
+    target.captions.sort((a, b) => a.start - b.start);
+    saveEdit(target, key);
+    downloads.delete(key);
+  } catch (error) { showNotice(error.message); }
+  finally {
+    generating.delete(key);
+    if (clip && key === editKey()) {
+      drawCues();
+      drawCaptionTrack();
+      updateFrame();
+      syncExport();
+    }
+  }
 }
 
 function drawClips() {
@@ -232,20 +299,34 @@ function drawClips() {
 function selectClip(item) {
   stopAt = null;
   video.pause();
-  clip = item ? { ...structuredClone(item), ...saved("clip-studio-edit-" + editKey(item), {}) } : undefined;
+  clip = item ? structuredClone(item) : undefined;
+  if (clip) {
+    const originalCues = clip.captions;
+    Object.assign(clip, saved("clip-studio-edit-" + editKey(item), {}));
+    for (const cue of clip.captions) {
+      cue.automatic ??= originalCues.some(original =>
+        original.start === cue.start && original.end === cue.end && original.text === cue.text);
+    }
+  }
   for (const input of clipControls) input.disabled = !clip;
+  expandPreview.disabled = !clip;
   form.start.value = clip?.start ?? "";
   form.end.value = clip?.end ?? "";
   form.start.max = form.end.max = project?.duration || 0;
   form.crop.value = clip?.crop ?? 50;
+  form.position.value = clip?.placement?.position || preset.position || "bottom";
+  form.x.value = clip?.placement?.x ?? 50;
+  form.y.value = clip?.placement?.y ?? positions[form.position.value] ?? 84;
   byId("selection").textContent = clip ? "Clip " + String(clip.id).padStart(2, "0") : "No clip selected";
   byId("output-title").textContent = clip?.title || "No clip selected";
   drawClips();
   drawCues();
   drawCaptionTrack();
   drawCrop();
+  updateFrame();
   syncExport();
   if (clip && video.readyState >= 1) seek(clip.start);
+  ensureCaptions();
 }
 
 function syncExport() {
@@ -278,8 +359,28 @@ function updateFrame() {
   byId("clock").textContent = time(position);
   byId("scrub").value = position;
   if (project?.duration) byId("playhead").style.left = 100 * position / project.duration + "%";
-  const active = clip?.captions.filter(cue => cue.start <= position && cue.end > position);
-  byId("caption-preview").textContent = active?.map(cue => cue.text).join("\n") || "";
+  if (previewDialog.open && clip) {
+    const duration = clip.end - clip.start;
+    const elapsed = Math.min(duration, Math.max(0, position - clip.start));
+    previewScrub.max = duration;
+    previewScrub.value = elapsed;
+    byId("preview-clock").textContent = time(elapsed) + " / " + time(duration);
+  }
+  const active = visibleCues().filter(cue => cue.start <= position && cue.end > position && cue.text);
+  captionPreview.replaceChildren();
+  for (const [index, cue] of active.entries()) {
+    if (index) captionPreview.append("\n");
+    const chars = Array.from(cue.text);
+    let cursor = 0;
+    for (const mark of cue.highlights || []) {
+      captionPreview.append(chars.slice(cursor, mark.start).join(""));
+      const span = el("span", "", chars.slice(mark.start, mark.end).join(""));
+      span.style.color = mark.color;
+      captionPreview.append(span);
+      cursor = mark.end;
+    }
+    captionPreview.append(chars.slice(cursor).join(""));
+  }
 }
 
 function drawCrop() {
@@ -287,13 +388,22 @@ function drawCrop() {
   byId("crop-value").textContent = crop + "%";
   vertical.style.objectPosition = crop + "% 50%";
   const style = captionStyle();
-  const preview = byId("caption-preview");
-  preview.style.fontFamily = '"' + style.font + '", sans-serif';
-  preview.style.fontSize = ((style.size || 56) / 10.8) + "cqw";
-  preview.style.color = style.color;
-  preview.style.webkitTextStroke = ((style.outline || 0) / 10.8) + "cqw #000";
-  preview.style.paintOrder = "stroke fill";
-  preview.dataset.position = style.position;
+  const usePricedown = style.font === "Pricedown Black";
+  captionPreview.style.fontFamily = usePricedown ? '"Clip Studio Pricedown", Impact, sans-serif' : '"' + style.font + '", sans-serif';
+  captionPreview.style.fontWeight = usePricedown ? "normal" : "bold";
+  captionPreview.style.fontSize = ((style.size || 56) / 10.8) + "cqw";
+  captionPreview.style.color = style.color;
+  captionPreview.style.webkitTextStroke = (2 * (style.outline || 0) / 10.8) + "cqw " + style.outline_color;
+  captionPreview.style.paintOrder = "stroke fill";
+  captionPreview.dataset.position = style.position;
+  captionPreview.dataset.movable = Boolean(clip);
+  const custom = style.position === "custom";
+  for (const node of [captionPreview, captionAnchor]) {
+    node.style.left = custom ? style.x + "%" : "";
+    node.style.top = custom ? style.y + "%" : "";
+  }
+  captionAnchor.hidden = !custom || !clip;
+  byId("caption-x-label").hidden = byId("caption-y-label").hidden = !custom;
   if (!video.videoWidth) return;
   const stage = byId("stage");
   const scale = Math.min(stage.clientWidth / video.videoWidth, stage.clientHeight / video.videoHeight);
@@ -338,7 +448,7 @@ function drawCaptionTrack() {
   track.replaceChildren();
   if (!clip) return;
   const length = project.duration;
-  for (const cue of clip.captions) {
+  for (const cue of visibleCues()) {
     if (!cue.text || cue.start >= clip.end || cue.end <= clip.start) continue;
     const start = Math.max(clip.start, cue.start);
     const end = Math.min(clip.end, cue.end);
@@ -353,18 +463,23 @@ function drawCaptionTrack() {
 function drawCues() {
   const list = byId("cue-list");
   list.replaceChildren();
-  if (!clip?.captions.length) {
-    list.append(el("p", "", clip ? "Add your own captions or import an SRT." : "Select a clip to edit captions."));
+  const cues = visibleCues();
+  if (!cues.length) {
+    const message = !clip ? "Select a clip to edit captions." : generating.has(editKey()) ?
+      "Generating captions…" : "Add your own captions or import an SRT.";
+    list.append(el("p", "", message));
     return;
   }
-  for (const [index, cue] of clip.captions.entries()) {
+  for (const [index, cue] of cues.entries()) {
     const row = el("div", "cue");
     const field = el("textarea");
     field.value = cue.text;
     field.rows = 2;
     field.maxLength = 500;
     field.setAttribute("aria-label", "Caption " + (index + 1));
+    field.addEventListener("focus", () => { if (video.paused) seek(cue.start); });
     field.addEventListener("input", () => {
+      cue.highlights = remapHighlights(cue.text, field.value, cue.highlights || []);
       cue.text = field.value;
       updateEdit();
     });
@@ -396,14 +511,46 @@ function drawCues() {
     remove.type = "button";
     remove.setAttribute("aria-label", "Remove caption " + (index + 1));
     remove.addEventListener("click", () => {
-      clip.captions.splice(index, 1);
+      clip.captions.splice(clip.captions.indexOf(cue), 1);
       drawCues();
       updateEdit();
       (list.children[Math.min(index, list.children.length - 1)]?.querySelector("textarea") || byId("add-cue")).focus();
     });
     row.append(remove);
+    const wordTools = el("div", "cue-highlights");
+    const highlight = el("button", "", "Color selection");
+    highlight.type = "button";
+    highlight.addEventListener("click", () => {
+      const start = Array.from(field.value.slice(0, field.selectionStart)).length;
+      const end = Array.from(field.value.slice(0, field.selectionEnd)).length;
+      if (start === end) return showNotice("Select a word in this caption, then choose Color selection.");
+      const kept = (cue.highlights || []).filter(mark => mark.end <= start || mark.start >= end);
+      if (kept.length >= 50) return showNotice("Each caption allows up to 50 highlights.");
+      cue.highlights = [...kept, { start, end, color: byId("highlight-color").value }]
+        .sort((a, b) => a.start - b.start);
+      seek(cue.start);
+      updateEdit();
+    });
+    const clear = el("button", "", "Clear highlights");
+    clear.type = "button";
+    clear.addEventListener("click", () => { cue.highlights = []; updateEdit(); });
+    wordTools.append(highlight, clear);
+    row.append(wordTools);
     list.append(row);
   }
+}
+
+function remapHighlights(previous, next, highlights) {
+  const before = Array.from(previous);
+  const after = Array.from(next);
+  let left = 0;
+  while (left < before.length && left < after.length && before[left] === after[left]) left++;
+  let right = 0;
+  while (right < before.length - left && right < after.length - left &&
+      before[before.length - 1 - right] === after[after.length - 1 - right]) right++;
+  const shift = after.length - before.length;
+  return highlights.filter(mark => mark.end <= left || mark.start >= before.length - right)
+    .map(mark => mark.end <= left ? mark : { ...mark, start: mark.start + shift, end: mark.end + shift });
 }
 
 function readSrt(text, target) {
@@ -427,29 +574,71 @@ function readSrt(text, target) {
   return inside;
 }
 
-byId("play").addEventListener("click", async () => {
+async function togglePlayback() {
   if (!video.paused) {
     video.pause();
     return;
   }
   try {
+    if (previewDialog.open && clip && (video.currentTime < clip.start || video.currentTime >= clip.end)) seek(clip.start);
     stopAt = clip && video.currentTime >= clip.start && video.currentTime < clip.end ? clip.end : null;
     await video.play();
   } catch { showNotice("The source could not be played in this browser."); }
+}
+
+function playbackButtons(playing) {
+  for (const [button, label] of [[byId("play"), "source"], [previewPlay, "clip"]]) {
+    button.textContent = playing ? "❚❚" : "▶";
+    button.setAttribute("aria-label", (playing ? "Pause " : "Play ") + label);
+  }
+}
+
+function syncVertical() {
+  if (vertical.readyState >= 1) vertical.currentTime = video.currentTime;
+  if (!video.paused) vertical.play().catch(() => {});
+}
+
+byId("play").addEventListener("click", togglePlayback);
+previewPlay.addEventListener("click", togglePlayback);
+previewScrub.addEventListener("input", () => {
+  const elapsed = previewScrub.valueAsNumber;
+  if (elapsed >= clip.end - clip.start) video.pause();
+  seek(clip.start + elapsed);
+});
+function resizePreview() {
+  previewDialog.style.setProperty("--preview-scale", previewSize.valueAsNumber / 100);
+  byId("preview-percent").textContent = previewSize.value + "%";
+}
+
+previewSize.value = saved("clip-studio-preview-size", 100);
+resizePreview();
+previewSize.addEventListener("input", resizePreview);
+previewSize.addEventListener("change", () => store("clip-studio-preview-size", previewSize.valueAsNumber));
+expandPreview.addEventListener("click", () => {
+  byId("expanded-portrait").append(portrait);
+  previewDialog.showModal();
+  if (video.currentTime < clip.start || video.currentTime >= clip.end) seek(clip.start);
+  if (!video.paused) stopAt = clip.end;
+  syncVertical();
+  updateFrame();
+});
+byId("close-preview").addEventListener("click", () => previewDialog.close());
+previewDialog.addEventListener("close", () => {
+  previewParent.prepend(portrait);
+  syncVertical();
+  expandPreview.focus();
 });
 video.addEventListener("loadedmetadata", () => {
   drawCrop();
   if (clip) seek(clip.start);
 });
-vertical.addEventListener("loadedmetadata", () => { vertical.currentTime = video.currentTime; });
+vertical.addEventListener("loadedmetadata", syncVertical);
 video.addEventListener("play", () => {
-  byId("play").textContent = "❚❚";
-  byId("play").setAttribute("aria-label", "Pause source");
+  playbackButtons(true);
   vertical.play().catch(() => {});
 });
 video.addEventListener("pause", () => {
-  byId("play").textContent = "▶";
-  byId("play").setAttribute("aria-label", "Play source");
+  playbackButtons(false);
   vertical.pause();
 });
 video.addEventListener("seeked", () => {
@@ -459,6 +648,7 @@ video.addEventListener("seeked", () => {
 video.addEventListener("timeupdate", () => {
   if (stopAt !== null && video.currentTime >= stopAt) {
     video.pause();
+    if (previewDialog.open) seek(stopAt);
     stopAt = null;
   }
   if (vertical.readyState >= 1 && Math.abs(vertical.currentTime - video.currentTime) > .28) {
@@ -495,6 +685,7 @@ for (const key of ["start", "end"]) {
     seek(clip.start);
     updateEdit();
     drawClips();
+    ensureCaptions();
   }
   form[key].addEventListener("input", applyTrim);
   form[key].addEventListener("change", applyTrim);
@@ -508,12 +699,97 @@ for (const key of styleFields) {
       drawCrop();
       return;
     }
-    store("clip-studio-style", captionStyle());
+    store("clip-studio-style", { ...preset, ...Object.fromEntries(styleFields.map(key => [key, captionStyle()[key]])) });
     downloads.clear();
     drawCrop();
     syncExport();
+    if (form.font.value === "Pricedown Black") {
+      document.fonts.load('16px "Clip Studio Pricedown"')
+        .catch(() => showNotice("Install Pricedown Black in Windows to use it in the preview."));
+    }
   });
 }
+captionGenerator.addEventListener("change", () => {
+  store("clip-studio-auto-captions", captionGenerator.checked);
+  downloads.clear();
+  drawCues();
+  drawCaptionTrack();
+  updateFrame();
+  syncExport();
+  ensureCaptions();
+});
+
+function updatePlacement() {
+  const { position, x, y } = captionStyle();
+  if (clip) {
+    clip.placement = { position, x, y };
+    updateEdit();
+  } else {
+    if (position !== "custom") {
+      preset.position = position;
+      store("clip-studio-style", { ...preset, ...captionStyle() });
+    }
+    drawCrop();
+  }
+}
+
+form.position.addEventListener("change", () => {
+  if (form.position.value !== "custom") {
+    form.x.value = 50;
+    form.y.value = positions[form.position.value];
+  }
+  updatePlacement();
+});
+for (const key of ["x", "y"]) {
+  form[key].addEventListener("input", () => {
+    if (form[key].checkValidity() && Number.isFinite(form[key].valueAsNumber)) updatePlacement();
+  });
+  form[key].addEventListener("change", () => {
+    if (!form[key].checkValidity() || !Number.isFinite(form[key].valueAsNumber)) {
+      form[key].value = clip?.placement?.[key] ?? 50;
+    }
+    updatePlacement();
+  });
+}
+
+function positionCaption(x, y) {
+  const clamp = coordinate => Math.min(100, Math.max(0, Math.round(coordinate)));
+  form.position.value = "custom";
+  form.x.value = clamp(x);
+  form.y.value = clamp(y);
+  drawCrop();
+}
+
+for (const node of [captionPreview, captionAnchor]) {
+  let drag;
+  node.addEventListener("pointerdown", event => {
+    if (!clip || event.button !== 0) return;
+    const style = captionStyle();
+    drag = { id: event.pointerId, left: event.clientX, top: event.clientY,
+      x: style.position === "custom" ? style.x : 50,
+      y: style.position === "custom" ? style.y : positions[style.position] };
+    node.setPointerCapture(event.pointerId);
+  });
+  node.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    const box = portrait.getBoundingClientRect();
+    positionCaption(drag.x + (event.clientX - drag.left) * 100 / box.width,
+      drag.y + (event.clientY - drag.top) * 100 / box.height);
+  });
+  node.addEventListener("lostpointercapture", () => {
+    if (drag) updatePlacement();
+    drag = undefined;
+  });
+}
+captionAnchor.addEventListener("keydown", event => {
+  const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  const style = captionStyle();
+  const step = event.shiftKey ? 5 : 1;
+  positionCaption(style.x + delta[0] * step, style.y + delta[1] * step);
+  updatePlacement();
+});
 byId("add-cue").addEventListener("click", () => {
   if (clip.captions.length >= 500) return showNotice("Each clip can contain up to 500 captions.");
   const start = Math.min(Math.max(video.currentTime, clip.start), Math.max(clip.start, clip.end - .05));
@@ -543,10 +819,10 @@ byId("subtitle-file").addEventListener("change", async event => {
 
 exportButton.addEventListener("click", async () => {
   if (!clip) return;
-  if (styleFields.some(key => !form[key].reportValidity())) return;
+  if ([...styleFields, ...positionFields].some(key => !form[key].reportValidity())) return;
   const key = editKey();
   const endpoint = path();
-  const payload = JSON.stringify({ ...clip, style: captionStyle() });
+  const payload = JSON.stringify({ ...clip, captions: visibleCues(), style: captionStyle() });
   rendering.add(key);
   downloads.delete(key);
   syncExport();
@@ -557,12 +833,7 @@ exportButton.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json", "X-Clip-Studio": "1" },
       body: payload,
     });
-    let result;
-    do {
-      await new Promise(resolve => setTimeout(resolve, 800));
-      result = await api(endpoint + "/" + job);
-    } while (result.status === "processing");
-    if (result.status !== "ready") throw new Error(result.message);
+    const result = await jobResult(endpoint, job);
     downloads.set(key, endpoint + "/" + result.file);
     showNotice("Export ready. Choose Download MP4 to save it.");
   } catch (error) { showNotice(error.message); }
